@@ -1,7 +1,7 @@
 # The compiler runs natively ($BUILDPLATFORM) and cross-compiles, so no QEMU is needed (the
 # runtime stage has no RUN). The golang tag is go.mod's toolchain version; CI fails on a minor
 # mismatch, and the local setup-go action makes CI test with this exact Go.
-FROM --platform=$BUILDPLATFORM golang:1.26.11@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.0@sha256:4013ae0f9e7994f8535c58c811f8f863fbed38b72e0d51e6592156f758d66146 AS builder
 # PER-REPO: the line above (golang:<go.mod toolchain version>@sha256:<digest>).
 
 WORKDIR /workspace
