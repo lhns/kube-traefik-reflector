@@ -8,7 +8,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -231,20 +233,28 @@ func (r *ReflectorReconciler) enqueueForObject(_ context.Context, obj client.Obj
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: u.GetNamespace(), Name: u.GetName()}}}
 }
 
+// notMirrorSelector is the label-selector form of !isMirror.
+var notMirrorSelector = func() labels.Selector {
+	req, err := labels.NewRequirement(LabelManagedBy, selection.NotEquals, []string{LabelManagedByValue})
+	if err != nil {
+		panic(err)
+	}
+	return labels.NewSelector().Add(*req)
+}()
+
 // enqueueForNamespace re-reconciles every annotated source of this GVK, since a
 // new or relabelled namespace may now (or no longer) be a target.
 func (r *ReflectorReconciler) enqueueForNamespace(ctx context.Context, _ client.Object) []reconcile.Request {
 	list := &unstructured.UnstructuredList{}
 	list.SetGroupVersionKind(r.Type.GVK.GroupVersion().WithKind(r.Type.GVK.Kind + "List"))
-	if err := r.List(ctx, list); err != nil {
+	// Sources only: mirrors grow with namespaces, and unstructured reads are live LISTs.
+	if err := r.List(ctx, list, client.MatchingLabelsSelector{Selector: notMirrorSelector}); err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "listing sources for namespace fan-out failed", "kind", r.Type.GVK.Kind)
 		return nil
 	}
 	var reqs []reconcile.Request
 	for i := range list.Items {
 		it := &list.Items[i]
-		if isMirror(it) {
-			continue
-		}
 		spec := TargetingSpec{
 			Namespaces: it.GetAnnotations()[AnnNamespaces],
 			Selector:   it.GetAnnotations()[AnnNamespaceSelector],
@@ -257,16 +267,14 @@ func (r *ReflectorReconciler) enqueueForNamespace(ctx context.Context, _ client.
 	return reqs
 }
 
-// namespaceRelevant fires only on namespace creation or a label change (targeting
-// depends on namespace labels; other namespace updates are noise).
+// namespaceRelevant fires on a live namespace creation or a label change (targeting
+// depends on namespace labels). Initial-list Creates are dropped: the GVK watch already
+// enqueues every source, and a fan-out per namespace there can exceed the cache sync timeout.
 func namespaceRelevant() predicate.Predicate {
-	return predicate.Or(
-		predicate.Funcs{
-			CreateFunc:  func(event.CreateEvent) bool { return true },
-			DeleteFunc:  func(event.DeleteEvent) bool { return false },
-			GenericFunc: func(event.GenericEvent) bool { return false },
-			UpdateFunc:  func(event.UpdateEvent) bool { return false },
-		},
-		predicate.LabelChangedPredicate{},
-	)
+	return predicate.Funcs{
+		CreateFunc:  func(e event.CreateEvent) bool { return !e.IsInInitialList },
+		UpdateFunc:  predicate.LabelChangedPredicate{}.Update,
+		DeleteFunc:  func(event.DeleteEvent) bool { return false },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+	}
 }

@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- Startup no longer exceeds the cache sync timeout on clusters with many namespaces: existing
+  namespaces no longer each trigger a LIST of the kind, and that LIST excludes mirrors.
+- Namespace deletions no longer re-reconcile every source.
 
 ## [0.2.0] - 2026-11-25
 ### Added
