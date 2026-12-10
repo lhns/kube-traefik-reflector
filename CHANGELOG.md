@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format is based on
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- Startup no longer times out waiting for the Namespace watch to sync on clusters with many
+  namespaces. Namespaces from the initial list no longer each trigger a list of every reflected
+  object, and the namespace fan-out lists sources only, not mirrors.
+- Namespace deletions no longer re-reconcile every source.
 
 ## [0.2.0] - 2026-11-25
 ### Added

@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -227,4 +228,44 @@ func hasEvent(events []string, reason string) bool {
 		}
 	}
 	return false
+}
+
+func TestNamespaceRelevant(t *testing.T) {
+	p := namespaceRelevant()
+	ns := namespace("dashy", map[string]string{"a": "1"})
+	relabelled := namespace("dashy", map[string]string{"a": "2"})
+	annotated := ns.DeepCopy()
+	annotated.Annotations = map[string]string{"x": "y"}
+
+	cases := []struct {
+		name string
+		got  bool
+		want bool
+	}{
+		{"initial-list create", p.Create(event.CreateEvent{Object: ns, IsInInitialList: true}), false},
+		{"live create", p.Create(event.CreateEvent{Object: ns}), true},
+		{"label change", p.Update(event.UpdateEvent{ObjectOld: ns, ObjectNew: relabelled}), true},
+		{"other update", p.Update(event.UpdateEvent{ObjectOld: ns, ObjectNew: annotated}), false},
+		{"delete", p.Delete(event.DeleteEvent{Object: ns}), false},
+		{"generic", p.Generic(event.GenericEvent{Object: ns}), false},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, c.got, c.want)
+		}
+	}
+}
+
+func TestEnqueueForNamespace_SourcesOnly(t *testing.T) {
+	src := middleware("authelia", "authelia", map[string]string{AnnNamespaces: "*"})
+	untargeted := middleware("authelia", "untargeted", nil)
+	// A mirror that (unusually) carries targeting annotations must still not be enqueued.
+	mirror := middleware("dashy", "authelia", map[string]string{AnnNamespaces: "*"})
+	mirror.SetLabels(map[string]string{LabelManagedBy: LabelManagedByValue})
+	r, _, _ := newReconciler(src, untargeted, mirror)
+
+	reqs := r.enqueueForNamespace(context.Background(), namespace("new", nil))
+	if len(reqs) != 1 || reqs[0].Namespace != "authelia" || reqs[0].Name != "authelia" {
+		t.Fatalf("got %v, want only the source authelia/authelia", reqs)
+	}
 }
