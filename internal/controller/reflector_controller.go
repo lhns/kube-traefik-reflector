@@ -247,9 +247,7 @@ var notMirrorSelector = func() labels.Selector {
 func (r *ReflectorReconciler) enqueueForNamespace(ctx context.Context, _ client.Object) []reconcile.Request {
 	list := &unstructured.UnstructuredList{}
 	list.SetGroupVersionKind(r.Type.GVK.GroupVersion().WithKind(r.Type.GVK.Kind + "List"))
-	// Sources only: mirrors (one per source and target namespace) make the list grow with
-	// namespaces. Unstructured reads skip the cache, so this is a live LIST; the selector is
-	// applied by the API server.
+	// Sources only: mirrors grow with namespaces, and unstructured reads are live LISTs.
 	if err := r.List(ctx, list, client.MatchingLabelsSelector{Selector: notMirrorSelector}); err != nil {
 		ctrl.LoggerFrom(ctx).Error(err, "listing sources for namespace fan-out failed", "kind", r.Type.GVK.Kind)
 		return nil
@@ -270,15 +268,12 @@ func (r *ReflectorReconciler) enqueueForNamespace(ctx context.Context, _ client.
 }
 
 // namespaceRelevant fires on a live namespace creation or a label change (targeting
-// depends on namespace labels). Creates from the informer's initial list are dropped:
-// the GVK watch's own initial list already enqueues every source, and a fan-out per
-// existing namespace must finish before the 2-minute cache sync timeout.
+// depends on namespace labels). Initial-list Creates are dropped: the GVK watch already
+// enqueues every source, and a fan-out per namespace there can exceed the cache sync timeout.
 func namespaceRelevant() predicate.Predicate {
 	return predicate.Funcs{
-		CreateFunc: func(e event.CreateEvent) bool { return !e.IsInInitialList },
-		UpdateFunc: func(e event.UpdateEvent) bool {
-			return predicate.LabelChangedPredicate{}.Update(e)
-		},
+		CreateFunc:  func(e event.CreateEvent) bool { return !e.IsInInitialList },
+		UpdateFunc:  predicate.LabelChangedPredicate{}.Update,
 		DeleteFunc:  func(event.DeleteEvent) bool { return false },
 		GenericFunc: func(event.GenericEvent) bool { return false },
 	}
